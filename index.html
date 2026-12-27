@@ -2163,5 +2163,454 @@
         }
 
     </script>
+    
+<!-- =====================================================
+     ADMIT CARD HISTORY SYSTEM
+     Separate module - Existing system remains unchanged
+===================================================== -->
+
+<div id="admitHistorySection"
+     class="bg-white rounded-xl shadow-sm border border-slate-300 p-4 sm:p-6 mt-5">
+
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h3 class="font-bold text-emerald-900 text-base">
+                <i class="fa-solid fa-clock-rotate-left"></i>
+                অ্যাডমিট কার্ড হিস্টরি
+            </h3>
+            <p class="text-xs text-slate-500 mt-1">
+                তৈরি করা সকল ছাত্রের অ্যাডমিট কার্ড এখানে সংরক্ষিত থাকবে।
+            </p>
+        </div>
+
+        <button type="button" onclick="admitHistoryExport()"
+            class="bg-emerald-700 text-white px-3 py-2 rounded-lg text-xs font-bold">
+            <i class="fa-solid fa-file-excel"></i>
+            Excel / CSV ডাউনলোড
+        </button>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-4">
+        <input id="admitHistorySearch"
+            oninput="admitHistoryRender()"
+            placeholder="নাম, রোল বা রেজিস্ট্রেশন দিয়ে খুঁজুন..."
+            class="border rounded-lg px-3 py-2 text-sm w-full">
+
+        <select id="admitHistoryYear"
+            onchange="admitHistoryRender()"
+            class="border rounded-lg px-3 py-2 text-sm w-full">
+            <option value="">সকল বছর</option>
+        </select>
+    </div>
+
+    <div class="mt-4 overflow-x-auto">
+        <table class="w-full text-xs text-left border-collapse">
+            <thead class="bg-emerald-50">
+                <tr>
+                    <th class="p-2 border">ক্রমিক</th>
+                    <th class="p-2 border">ছাত্রের নাম</th>
+                    <th class="p-2 border">রোল</th>
+                    <th class="p-2 border">জামাত</th>
+                    <th class="p-2 border">বছর</th>
+                    <th class="p-2 border">অ্যাকশন</th>
+                </tr>
+            </thead>
+            <tbody id="admitHistoryList">
+                <tr>
+                    <td colspan="6" class="p-4 text-center">
+                        হিস্টরি লোড হচ্ছে...
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <p id="admitHistoryCount"
+       class="text-xs text-slate-500 mt-3">
+       মোট সংরক্ষিত কার্ড: ০
+    </p>
+</div>
+
+<script>
+(function () {
+    "use strict";
+
+    const HISTORY_KEY = "madrasah_admit_history_v1";
+
+    let admitHistoryData = [];
+    let restoringAdmitCard = false;
+
+    const originalGenerateAdmitCard = window.generateAdmitCard;
+
+    // স্থানীয় কপি
+    function saveAdmitHistoryLocal() {
+        localStorage.setItem(
+            HISTORY_KEY,
+            JSON.stringify(admitHistoryData)
+        );
+    }
+
+    // Firebase-এ সংরক্ষণ
+    async function saveAdmitHistoryCloud() {
+        if (typeof window.firebaseSave === "function") {
+            await window.firebaseSave(
+                "admitHistory",
+                admitHistoryData
+            );
+        }
+    }
+
+    // Firebase ও স্থানীয় তথ্য লোড
+    async function loadAdmitHistory() {
+        try {
+            if (window.firebaseReady) {
+                const cloudData = await window.firebaseReady;
+
+                if (
+                    cloudData &&
+                    Array.isArray(cloudData.admitHistory)
+                ) {
+                    admitHistoryData = cloudData.admitHistory;
+                } else {
+                    admitHistoryData = JSON.parse(
+                        localStorage.getItem(HISTORY_KEY) || "[]"
+                    );
+
+                    if (admitHistoryData.length) {
+                        await saveAdmitHistoryCloud();
+                    }
+                }
+            } else {
+                admitHistoryData = JSON.parse(
+                    localStorage.getItem(HISTORY_KEY) || "[]"
+                );
+            }
+        } catch (error) {
+            console.error("Admit history load error:", error);
+
+            admitHistoryData = JSON.parse(
+                localStorage.getItem(HISTORY_KEY) || "[]"
+            );
+        }
+
+        saveAdmitHistoryLocal();
+        admitHistoryRender();
+    }
+
+    // ফর্মের সকল তথ্য সংগ্রহ
+    function getAdmitFormData() {
+        const ids = [
+            "admitExamName",
+            "admitYear",
+            "admitStudentName",
+            "admitRoll",
+            "admitClass",
+            "admitReg",
+            "admitFather",
+            "admitMother",
+            "admitDate",
+            "admitTime",
+            "admitCenter",
+            "admitRoom",
+            "admitPhoto",
+            "admitInstructions"
+        ];
+
+        const data = {};
+
+        ids.forEach(id => {
+            const element = document.getElementById(id);
+            data[id] = element ? element.value.trim() : "";
+        });
+
+        return data;
+    }
+
+    // মূল Generate ফাংশন অপরিবর্তিত রেখে হিস্টরি যোগ
+    window.generateAdmitCard = function (event) {
+        if (event) event.preventDefault();
+
+        if (typeof originalGenerateAdmitCard !== "function") {
+            alert("অ্যাডমিট কার্ড তৈরির মূল ফাংশন পাওয়া যায়নি।");
+            return;
+        }
+
+        originalGenerateAdmitCard(event);
+
+        if (restoringAdmitCard) return;
+
+        const preview = document.getElementById("admitPreviewWrap");
+
+        if (!preview || preview.classList.contains("hidden")) {
+            return;
+        }
+
+        const data = getAdmitFormData();
+
+        if (!data.admitStudentName && !data.admitRoll) {
+            return;
+        }
+
+        const record = {
+            id: "admit_" + Date.now() + "_" +
+                Math.random().toString(36).slice(2, 8),
+
+            ...data,
+
+            createdAt: new Date().toISOString()
+        };
+
+        admitHistoryData.unshift(record);
+
+        saveAdmitHistoryLocal();
+
+        saveAdmitHistoryCloud()
+            .then(() => {
+                if (window.showToast) {
+                    showToast("অ্যাডমিট কার্ড তৈরি ও হিস্টরিতে সংরক্ষিত হয়েছে!");
+                }
+            })
+            .catch(error => {
+                console.error("Firebase save error:", error);
+
+                if (window.showToast) {
+                    showToast(
+                        "স্থানীয়ভাবে সংরক্ষিত হয়েছে, কিন্তু Firebase-এ সংরক্ষণ হয়নি।",
+                        "error"
+                    );
+                }
+            });
+
+        admitHistoryRender();
+    };
+
+    // হিস্টরি প্রদর্শন
+    window.admitHistoryRender = function () {
+        const tbody = document.getElementById("admitHistoryList");
+        const count = document.getElementById("admitHistoryCount");
+
+        if (!tbody) return;
+
+        const search = (
+            document.getElementById("admitHistorySearch")?.value || ""
+        ).toLowerCase();
+
+        const selectedYear =
+            document.getElementById("admitHistoryYear")?.value || "";
+
+        const yearSelect = document.getElementById("admitHistoryYear");
+
+        const years = [...new Set(
+            admitHistoryData.map(x => x.admitYear).filter(Boolean)
+        )];
+
+        const previousYear = yearSelect.value;
+
+        yearSelect.innerHTML =
+            '<option value="">সকল বছর</option>';
+
+        years.forEach(year => {
+            const option = document.createElement("option");
+            option.value = year;
+            option.textContent = year;
+            yearSelect.appendChild(option);
+        });
+
+        yearSelect.value = years.includes(previousYear)
+            ? previousYear : selectedYear;
+
+        const filtered = admitHistoryData.filter(item => {
+            const text = [
+                item.admitStudentName,
+                item.admitRoll,
+                item.admitReg,
+                item.admitClass
+            ].join(" ").toLowerCase();
+
+            return text.includes(search) &&
+                (!yearSelect.value ||
+                    item.admitYear === yearSelect.value);
+        });
+
+        tbody.innerHTML = "";
+
+        if (!filtered.length) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="6" class="p-5 text-center text-slate-500">
+                        কোনো অ্যাডমিট কার্ড পাওয়া যায়নি।
+                    </td>
+                </tr>`;
+        }
+
+        filtered.forEach((item, index) => {
+            const tr = document.createElement("tr");
+            tr.className = "border-b hover:bg-slate-50";
+
+            const values = [
+                index + 1,
+                item.admitStudentName || "-",
+                item.admitRoll || "-",
+                item.admitClass || "-",
+                item.admitYear || "-"
+            ];
+
+            values.forEach(value => {
+                const td = document.createElement("td");
+                td.className = "p-2 border";
+                td.textContent = value;
+                tr.appendChild(td);
+            });
+
+            const action = document.createElement("td");
+            action.className = "p-2 border";
+
+            const view = document.createElement("button");
+            view.type = "button";
+            view.textContent = "দেখুন";
+            view.className =
+                "bg-emerald-700 text-white px-2 py-1 rounded mr-1";
+            view.onclick = () => admitHistoryRestore(item.id);
+
+            const del = document.createElement("button");
+            del.type = "button";
+            del.textContent = "মুছুন";
+            del.className =
+                "bg-red-600 text-white px-2 py-1 rounded";
+            del.onclick = () => admitHistoryDelete(item.id);
+
+            action.append(view, del);
+            tr.appendChild(action);
+
+            tbody.appendChild(tr);
+        });
+
+        count.textContent =
+            "মোট সংরক্ষিত কার্ড: " + admitHistoryData.length;
+    };
+
+    // পুরোনো কার্ড পুনরায় ওপেন
+    window.admitHistoryRestore = function (id) {
+        const item = admitHistoryData.find(x => x.id === id);
+        if (!item) return;
+
+        const keys = Object.keys(item);
+
+        restoringAdmitCard = true;
+
+        keys.forEach(id => {
+            const element = document.getElementById(id);
+
+            if (element && id.startsWith("admit")) {
+                element.value = item[id] || "";
+            }
+        });
+
+        if (typeof originalGenerateAdmitCard === "function") {
+            originalGenerateAdmitCard();
+        }
+
+        restoringAdmitCard = false;
+
+        document.getElementById("admitPreviewWrap")
+            ?.scrollIntoView({ behavior: "smooth" });
+
+        if (window.showToast) {
+            showToast("পুরোনো অ্যাডমিট কার্ড পুনরায় খোলা হয়েছে।");
+        }
+    };
+
+    // নির্দিষ্ট কার্ড মুছে ফেলা
+    window.admitHistoryDelete = async function (id) {
+        if (!confirm("এই অ্যাডমিট কার্ডের হিস্টরি মুছে ফেলতে চান?")) {
+            return;
+        }
+
+        admitHistoryData = admitHistoryData.filter(
+            item => item.id !== id
+        );
+
+        saveAdmitHistoryLocal();
+        admitHistoryRender();
+
+        try {
+            await saveAdmitHistoryCloud();
+
+            if (window.showToast) {
+                showToast("হিস্টরি মুছে ফেলা হয়েছে।");
+            }
+        } catch (error) {
+            console.error(error);
+            if (window.showToast) {
+                showToast("ক্লাউডে পরিবর্তন সংরক্ষণ হয়নি।", "error");
+            }
+        }
+    };
+
+    // Excel-এ খোলার উপযোগী CSV ডাউনলোড
+    window.admitHistoryExport = function () {
+        if (!admitHistoryData.length) {
+            alert("ডাউনলোড করার মতো কোনো হিস্টরি নেই।");
+            return;
+        }
+
+        const columns = [
+            ["পরীক্ষার নাম", "admitExamName"],
+            ["পরীক্ষার বছর", "admitYear"],
+            ["ছাত্রের নাম", "admitStudentName"],
+            ["রোল নম্বর", "admitRoll"],
+            ["জামাত", "admitClass"],
+            ["রেজিস্ট্রেশন", "admitReg"],
+            ["পিতার নাম", "admitFather"],
+            ["মাতার নাম", "admitMother"],
+            ["পরীক্ষার তারিখ", "admitDate"],
+            ["পরীক্ষার সময়", "admitTime"],
+            ["পরীক্ষার কেন্দ্র", "admitCenter"],
+            ["কক্ষ / ভবন", "admitRoom"],
+            ["বিশেষ নির্দেশনা", "admitInstructions"],
+            ["তৈরির তারিখ", "createdAt"]
+        ];
+
+        const escapeCSV = value =>
+            '"' + String(value || "").replace(/"/g, '""') + '"';
+
+        const rows = [
+            columns.map(x => escapeCSV(x[0])).join(","),
+            ...admitHistoryData.map(item =>
+                columns.map(x => escapeCSV(item[x[1]])).join(",")
+            )
+        ];
+
+        const csv = "\uFEFF" + rows.join("\r\n");
+
+        const blob = new Blob([csv], {
+            type: "text/csv;charset=utf-8;"
+        });
+
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+
+        link.href = url;
+        link.download = "Admit_Card_History.csv";
+
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        URL.revokeObjectURL(url);
+    };
+
+    // অ্যাডমিট কার্ড ট্যাব খুললে হিস্টরি দেখাবে
+    window.admitHistoryLoad = loadAdmitHistory;
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", loadAdmitHistory);
+    } else {
+        loadAdmitHistory();
+    }
+
+})();
+</script>
+    
 </body>
 </html>
